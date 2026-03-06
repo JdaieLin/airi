@@ -1,0 +1,20 @@
+# Python dependencies for AIRI Whisplay
+# Core AI
+faster-whisper>=1.0.0
+piper-tts>=1.2.0
+
+# HTTP client for LLM API
+httpx>=0.24.0
+
+# Image rendering for LCD
+Pillow>=10.0.0
+
+# Hardware
+spidev>=3.0
+RPi.GPIO>=0.7
+
+# Audio
+pygame>=2.0
+
+# Environment
+python-dotenv>=1.0.0

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=240, height=280, initial-scale=1.0">
+  <title>AIRI Whisplay Display</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html {
+      width: 240px;
+      height: 280px;
+      overflow: hidden;
+      background: #000;          /* black behind rounded corners */
+    }
+    body {
+      width: 240px;
+      height: 280px;
+      overflow: hidden;
+      background: #1e1e28;
+      border-radius: 43px;       /* 5mm physical corner radius ≈ 43px at 218 PPI */
+    }
+    #live2d-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 240px;
+      height: 280px;
+    }
+    /* Status bar overlay */
+    #status-bar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 26px;
+      background: rgba(30, 30, 45, 0.85);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px;
+      font-family: 'WenQuanYi Zen Hei', 'Noto Sans CJK SC', sans-serif;
+      font-size: 12px;
+      z-index: 10;
+      pointer-events: none;
+    }
+    #status-text {
+      color: #64c8ff;
+      font-weight: bold;
+    }
+    #status-label {
+      color: #c8c8d4;
+      font-size: 11px;
+    }
+    /* Chat text overlay */
+    #chat-area {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      max-height: 70px;
+      background: rgba(30, 30, 45, 0.85);
+      padding: 4px 8px;
+      font-family: 'WenQuanYi Zen Hei', 'Noto Sans CJK SC', sans-serif;
+      font-size: 12px;
+      color: #c8c8d4;
+      line-height: 1.4;
+      overflow: hidden;
+      z-index: 10;
+      pointer-events: none;
+      display: none;
+    }
+    /* State-based background colors */
+    body.state-idle { background: #1e1e28; }
+    body.state-listening { background: #142332; }
+    body.state-processing { background: #19192d; }
+    body.state-speaking { background: #14281e; }
+    body.state-error { background: #321414; }
+    body.state-starting { background: #191923; }
+
+    /* Listening indicator */
+    #listen-indicator {
+      position: absolute;
+      top: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff3333;
+      z-index: 10;
+      display: none;
+      animation: pulse-glow 1s ease-in-out infinite;
+    }
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 0.6; transform: translateX(-50%) scale(1); }
+      50% { opacity: 1; transform: translateX(-50%) scale(1.3); }
+    }
+
+    /* Processing spinner */
+    #process-indicator {
+      position: absolute;
+      top: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: none;
+    }
+    .spinner-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ffc832;
+      display: inline-block;
+      margin: 0 3px;
+      animation: bounce 1.4s ease-in-out infinite;
+    }
+    .spinner-dot:nth-child(2) { animation-delay: 0.16s; }
+    .spinner-dot:nth-child(3) { animation-delay: 0.32s; }
+    @keyframes bounce {
+      0%, 80%, 100% { transform: scale(0.6); opacity: 0.5; }
+      40% { transform: scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body class="state-starting">
+
+  <div id="status-bar">
+    <span id="status-text">Starting...</span>
+    <span id="status-label">AIRI</span>
+  </div>
+
+  <div id="listen-indicator"></div>
+  <div id="process-indicator">
+    <span class="spinner-dot"></span>
+    <span class="spinner-dot"></span>
+    <span class="spinner-dot"></span>
+  </div>
+
+  <div id="live2d-canvas"></div>
+
+  <div id="chat-area"></div>
+
+  <!-- PixiJS v6 Legacy (supports both WebGL and Canvas2D fallback) -->
+  <script src="/lib/pixi-legacy.min.js"></script>
+  <!-- Cubism 4 SDK (local, from airi.moeru.ai build) -->
+  <script src="/lib/live2dcubismcore.min.js"></script>
+  <!-- pixi-live2d-display (local) -->
+  <script src="/lib/pixi-live2d-cubism4.min.js"></script>
+
+  <script>
+    // ==================== State Management ====================
+    const STATE = {
+      IDLE: 'idle',
+      LISTENING: 'listening',
+      PROCESSING: 'processing',
+      SPEAKING: 'speaking',
+      ERROR: 'error',
+      STARTING: 'starting',
+    };
+
+    const STATUS_TEXT = {
+      idle: 'Ready',
+      listening: '● Recording...',
+      processing: 'Thinking...',
+      speaking: '♪ Speaking...',
+      error: 'Error',
+      starting: 'Starting...',
+    };
+
+    const STATUS_COLORS = {
+      idle: '#64c8ff',
+      listening: '#ff6464',
+      processing: '#ffc832',
+      speaking: '#64ff96',
+      error: '#ff5050',
+      starting: '#9696ff',
+    };
+
+    var currentState = STATE.STARTING;
+    var live2dModel = null;
+    var mouthOpenSize = 0;
+    var isSpeaking = false;
+    var speakAnimFrame = 0;
+
+    // ==================== PixiJS + Live2D Setup ====================
+    var app = new PIXI.Application({
+      width: 240,
+      height: 280,
+      backgroundAlpha: 0,
+      antialias: true,
+      // NOTICE: Do NOT set forceCanvas here. Let pixi-legacy auto-detect:
+      // - WebGL if SwiftShader/ANGLE is available (needed for Live2D Cubism SDK)
+      // - Canvas2D fallback otherwise (Live2D won't render textures in this mode)
+      view: undefined,
+    });
+
+    document.getElementById('live2d-canvas').appendChild(app.view);
+    app.view.style.width = '240px';
+    app.view.style.height = '280px';
+
+    async function loadModel() {
+      try {
+        const modelUrl = '/models/hiyori_pro_zh/hiyori_pro_t11.model3.json';
+        const model = await PIXI.live2d.Live2DModel.from(modelUrl, {
+          autoInteract: false,
+          autoUpdate: true,
+        });
+
+        model.anchor.set(0.5, 0.5);
+
+        // Scale to fit 240x280 screen (show head-to-waist)
+        const scaleX = 240 / model.width;
+        const scaleY = 280 / model.height;
+        const scale = Math.max(scaleX, scaleY) * 1.3;
+        model.scale.set(scale, scale);
+        model.x = 120;
+        // NOTICE: Position so head is visible below the 26px status bar.
+        // model.height is the scaled visual height; with anchor 0.5,
+        // top = y - model.height/2. We want top ≈ 30px.
+        model.y = 30 + model.height / 2;
+
+        app.stage.addChild(model);
+        live2dModel = model;
+
+        // Start idle animation
+        setModelExpression('idle');
+        console.log('[Live2D] Model loaded successfully');
+        updateState(STATE.IDLE);
+
+      } catch (err) {
+        console.error('[Live2D] Failed to load model:', err);
+        updateState(STATE.ERROR, 'Model load failed');
+      }
+    }
+
+    // ==================== Model Animation ====================
+    function setModelExpression(state) {
+      if (!live2dModel) return;
+
+      const coreModel = live2dModel.internalModel?.coreModel;
+      if (!coreModel) return;
+
+      try {
+        switch (state) {
+          case 'idle':
+            // Normal relaxed expression
+            coreModel.setParameterValueById?.('ParamEyeLOpen', 1.0);
+            coreModel.setParameterValueById?.('ParamEyeROpen', 1.0);
+            coreModel.setParameterValueById?.('ParamMouthOpenY', 0);
+            coreModel.setParameterValueById?.('ParamMouthForm', 0.3);
+            break;
+
+          case 'listening':
+            // Alert, mouth slightly open
+            coreModel.setParameterValueById?.('ParamEyeLOpen', 1.2);
+            coreModel.setParameterValueById?.('ParamEyeROpen', 1.2);
+            coreModel.setParameterValueById?.('ParamMouthOpenY', 0.2);
+            coreModel.setParameterValueById?.('ParamBrowLY', 0.3);
+            coreModel.setParameterValueById?.('ParamBrowRY', 0.3);
+            break;
+
+          case 'processing':
+            // Thinking, eyes looking up-right
+            coreModel.setParameterValueById?.('ParamEyeBallX', 0.5);
+            coreModel.setParameterValueById?.('ParamEyeBallY', 0.5);
+            coreModel.setParameterValueById?.('ParamMouthForm', 0.0);
+            break;
+
+          case 'speaking':
+            // Happy expression
+            coreModel.setParameterValueById?.('ParamEyeLOpen', 0.8);
+            coreModel.setParameterValueById?.('ParamEyeROpen', 0.8);
+            coreModel.setParameterValueById?.('ParamMouthForm', 0.5);
+            break;
+
+          case 'error':
+            // Sad expression
+            coreModel.setParameterValueById?.('ParamBrowLY', -0.5);
+            coreModel.setParameterValueById?.('ParamBrowRY', -0.5);
+            coreModel.setParameterValueById?.('ParamMouthForm', -0.5);
+            break;
+        }
+      } catch (e) {
+        // Some parameters may not exist in the model
+      }
+    }
+
+    // Animate mouth for speaking state
+    function animateSpeaking() {
+      if (!live2dModel || currentState !== STATE.SPEAKING) return;
+
+      const coreModel = live2dModel.internalModel?.coreModel;
+      if (!coreModel) return;
+
+      speakAnimFrame += 0.15;
+      const mouthOpen = Math.abs(Math.sin(speakAnimFrame * 4)) * 0.8 + 0.1;
+      try {
+        coreModel.setParameterValueById?.('ParamMouthOpenY', mouthOpen);
+      } catch (e) {}
+    }
+
+    // Animation loop for speaking mouth
+    app.ticker.add(() => {
+      if (currentState === STATE.SPEAKING) {
+        animateSpeaking();
+      }
+    });
+
+    // ==================== UI State Updates ====================
+    function updateState(state, chatText) {
+      // Remove old state class
+      document.body.className = '';
+      document.body.classList.add(`state-${state}`);
+
+      currentState = state;
+
+      // Update status bar
+      document.getElementById('status-text').textContent = STATUS_TEXT[state] || state;
+      document.getElementById('status-text').style.color = STATUS_COLORS[state] || '#c8c8d4';
+
+      // Show/hide indicators
+      document.getElementById('listen-indicator').style.display =
+        state === STATE.LISTENING ? 'block' : 'none';
+      document.getElementById('process-indicator').style.display =
+        state === STATE.PROCESSING ? 'flex' : 'none';
+
+      // Update chat area
+      if (chatText !== undefined && chatText !== null && chatText !== '') {
+        const chatArea = document.getElementById('chat-area');
+        chatArea.textContent = chatText;
+        chatArea.style.display = 'block';
+      }
+
+      // Update model expression
+      setModelExpression(state);
+    }
+
+    // ==================== WebSocket Communication ====================
+    let ws = null;
+    let wsReconnectTimer = null;
+
+    function connectWebSocket() {
+      const wsUrl = `ws://${location.hostname}:${parseInt(location.port) + 1}`;
+      console.log('[WS] Connecting to', wsUrl);
+
+      try {
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+          console.log('[WS] Connected');
+          if (wsReconnectTimer) {
+            clearTimeout(wsReconnectTimer);
+            wsReconnectTimer = null;
+          }
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === 'state') {
+              updateState(msg.state, msg.chatText);
+            } else if (msg.type === 'mouth') {
+              // Direct mouth control for lip sync
+              if (live2dModel) {
+                const coreModel = live2dModel.internalModel?.coreModel;
+                if (coreModel) {
+                  try {
+                    coreModel.setParameterValueById?.('ParamMouthOpenY', msg.value || 0);
+                  } catch (e) {}
+                }
+              }
+            }
+          } catch (e) {
+            console.error('[WS] Parse error:', e);
+          }
+        };
+
+        ws.onclose = () => {
+          console.log('[WS] Disconnected, reconnecting...');
+          ws = null;
+          wsReconnectTimer = setTimeout(connectWebSocket, 2000);
+        };
+
+        ws.onerror = (err) => {
+          console.error('[WS] Error:', err);
+          ws?.close();
+        };
+
+      } catch (e) {
+        console.error('[WS] Connection failed:', e);
+        wsReconnectTimer = setTimeout(connectWebSocket, 3000);
+      }
+    }
+
+    // ==================== Init ====================
+    window.addEventListener('DOMContentLoaded', async () => {
+      await loadModel();
+      connectWebSocket();
+    });
+  </script>
+</body>
+</html>
