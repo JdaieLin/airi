@@ -492,12 +492,12 @@ class DisplayManager:
     def update_led(self, state: AppState):
         """Update RGB LED color based on state"""
         led_colors = {
-            AppState.IDLE: (0, 50, 100),
-            AppState.LISTENING: (200, 0, 0),
-            AppState.PROCESSING: (200, 150, 0),
-            AppState.SPEAKING: (0, 200, 50),
+            AppState.IDLE: (0, 0, 255),
+            AppState.LISTENING: (255, 0, 0),
+            AppState.PROCESSING: (255, 255, 0),
+            AppState.SPEAKING: (0, 255, 0),
             AppState.ERROR: (255, 0, 0),
-            AppState.STARTING: (50, 50, 100),
+            AppState.STARTING: (0, 0, 255),
         }
         r, g, b = led_colors.get(state, (0, 0, 0))
         self.board.set_rgb(r, g, b)

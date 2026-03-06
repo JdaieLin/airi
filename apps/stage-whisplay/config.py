@@ -33,7 +33,7 @@ class WhisplayConfig:
 @dataclass
 class STTConfig:
     """Speech-to-text configuration (faster-whisper)"""
-    model_size: str = "base"
+    model_size: str = "tiny"
     language: str = "zh"
     device: str = "cpu"
     compute_type: str = "int8"

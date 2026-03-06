@@ -57,6 +57,10 @@ class TextToSpeech:
 
             output_path = str(self.temp_dir / "tts_output.wav")
 
+            # Remove stale file to avoid permission errors when ownership
+            # differs between sudo runs (e.g. root vs pi user).
+            Path(output_path).unlink(missing_ok=True)
+
             # NOTICE: piper 1.3+ API returns an iterable of AudioChunk objects.
             # SynthesisConfig uses noise_w_scale (not noise_w).
             syn_config = SynthesisConfig(

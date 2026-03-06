@@ -1,0 +1,5 @@
+# JavaScript libraries (downloaded by deploy.sh)
+lib/
+
+# Live2D model files (downloaded by deploy.sh)
+models/

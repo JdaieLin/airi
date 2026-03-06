@@ -21,13 +21,15 @@ class LLMChat:
 
     def init(self):
         """Initialize the HTTP client"""
+        # NOTICE: Timeout must be generous (180s) because the first Ollama
+        # request cold-loads the model into RAM, which takes 60-90s on RPi5.
         self._client = httpx.Client(
             base_url=self.config.base_url,
             headers={
                 "Authorization": f"Bearer {self.config.api_key}",
                 "Content-Type": "application/json",
             },
-            timeout=60.0,
+            timeout=180.0,
         )
         self._history = []
         print(f"[LLM] Initialized with base_url={self.config.base_url}, "
@@ -67,7 +69,17 @@ class LLMChat:
             response.raise_for_status()
             data = response.json()
 
-            assistant_message = data["choices"][0]["message"]["content"].strip()
+            message = data["choices"][0]["message"]
+            assistant_message = (message.get("content") or "").strip()
+
+            # NOTICE: qwen3 uses "thinking" mode by default, putting its
+            # chain-of-thought in a "reasoning" field. If content is empty
+            # (all tokens spent on reasoning), fall back to reasoning text.
+            if not assistant_message and message.get("reasoning"):
+                reasoning = message["reasoning"].strip()
+                # Extract the last meaningful sentence from reasoning
+                lines = [l.strip() for l in reasoning.split("\n") if l.strip()]
+                assistant_message = lines[-1] if lines else reasoning[:200]
 
             # Update history
             self._history.append({"role": "user", "content": user_message})

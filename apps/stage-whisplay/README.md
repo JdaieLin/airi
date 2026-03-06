@@ -81,16 +81,44 @@ Audio Playback (aplay/WM8960) + LCD Animation
 
 ```
 apps/stage-whisplay/
-├── main.py          # Entry point, orchestrates all components
-├── config.py        # Configuration loading from .env
-├── display.py       # LCD UI renderer (PIL → RGB565)
-├── audio.py         # Audio recording/playback (arecord/aplay)
-├── stt.py           # Speech-to-text (faster-whisper)
-├── tts.py           # Text-to-speech (piper)
-├── llm.py           # LLM chat (OpenAI-compatible API)
-├── models/          # TTS voice models
-├── .env.template    # Environment configuration template
-├── requirements.txt # Python dependencies
-├── deploy.sh        # Deployment script
-└── README.md        # This file
+├── main.py              # Entry point, orchestrates all components
+├── config.py            # Configuration loading from .env
+├── display.py           # LCD UI renderer (PIL → RGB565, simple mode)
+├── display_live2d.py    # Live2D display bridge (Chromium CDP → SPI LCD)
+├── audio.py             # Audio recording/playback (arecord/aplay)
+├── stt.py               # Speech-to-text (faster-whisper)
+├── tts.py               # Text-to-speech (piper)
+├── llm.py               # LLM chat (OpenAI-compatible API)
+├── models/              # TTS voice models (downloaded at deploy time)
+├── web/                 # Live2D web renderer (served by built-in HTTP server)
+│   ├── index.html       # Live2D character page (pixi.js + Cubism SDK)
+│   ├── lib/             # JavaScript libraries (NOT in git, see below)
+│   └── models/          # Live2D model files (NOT in git, see below)
+├── .env.template        # Environment configuration template
+├── requirements.txt     # Python dependencies
+├── deploy.sh            # Deployment script
+└── README.md            # This file
 ```
+
+### web/lib/ — JavaScript Libraries
+
+These files are **not checked into git** (large binaries). They are downloaded
+by `deploy.sh` automatically during deployment.
+
+| File | Source | License |
+|------|--------|---------|
+| `pixi-legacy.min.js` | [PixiJS v6.5.10](https://github.com/pixijs/pixijs/releases/tag/v6.5.10) — Legacy build with Canvas2D fallback | MIT |
+| `live2dcubismcore.min.js` | [Live2D Cubism SDK for Web](https://www.live2d.com/en/sdk/download/web/) — Core runtime | [Live2D Open Software License](https://www.live2d.com/eula/live2d-open-software-license-agreement_en.html) |
+| `pixi-live2d-cubism4.min.js` | [pixi-live2d-display v0.4.0](https://github.com/guansss/pixi-live2d-display/releases/tag/v0.4.0) — PixiJS plugin for Live2D | MIT |
+
+### web/models/ — Live2D Character Model
+
+These files are **not checked into git** (binary assets). They are downloaded
+by `deploy.sh` from the AIRI CDN.
+
+| Directory | Source | License |
+|-----------|--------|---------|
+| `hiyori_pro_zh/` | Hiyori Pro model from [Live2D Cubism SDK samples](https://www.live2d.com/en/sdk/sample-models/) | [Live2D Free Material License](https://www.live2d.com/eula/live2d-free-material-license-agreement_en.html) |
+
+The model includes: `.model3.json`, `.moc3`, physics, pose, textures (2048px),
+and motion files.
